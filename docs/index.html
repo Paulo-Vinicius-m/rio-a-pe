@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f4">
+  <title>Rio a Pé · Comparador de rotas</title>
+  <meta name="description" content="Compare distâncias e exposição histórica estimada em rotas a pé entre Flamengo e Botafogo.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="./estilo.css">
+  <script src="./vendor/leaflet/leaflet.js" defer></script>
+  <script src="./app.mjs" type="module"></script>
+</head>
+<body>
+  <header class="barra">
+    <div class="barra-interna">
+      <a class="marca" href="./" aria-label="Rio a Pé, início">
+        <span class="marca-icone" aria-hidden="true"><i></i><i></i><i></i></span>
+        Rio a Pé
+      </a>
+      <nav aria-label="Navegação">
+        <a class="link-ativo" href="#simulador">Simulador</a>
+        <a href="#metodologia">Metodologia</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="pagina" id="simulador">
+    <section class="introducao" aria-labelledby="titulo">
+      <p class="recorte"><span class="pino" aria-hidden="true"></span> Rio de Janeiro, RJ</p>
+      <h1 id="titulo">Compare caminhos<br class="mobile-only"> a pé no Rio<span>.</span></h1>
+      <p>Explore como a distância e o histórico de roubos mudam uma rota entre Flamengo e Botafogo.</p>
+    </section>
+
+    <div id="erro" class="erro" role="alert" hidden></div>
+    <section class="simulador" aria-label="Planejamento e mapa da rota">
+      <aside class="painel">
+        <div class="planejamento">
+          <h2>Planeje sua rota</h2>
+          <p class="orientacao">Escolha os pontos ou marque-os no mapa.</p>
+          <div class="trajeto">
+            <div class="locais">
+              <label for="origem"><span class="bolha">A</span><span>Origem</span>
+                <select id="origem" disabled></select>
+              </label>
+              <label for="destino"><span class="bolha bolha-destino">B</span><span>Destino</span>
+                <select id="destino" disabled></select>
+              </label>
+            </div>
+            <button class="inverter" id="inverter" type="button" aria-label="Inverter origem e destino" title="Inverter origem e destino" disabled>⇅</button>
+          </div>
+          <button class="botao-exemplo" id="exemplo" type="button" disabled>Restaurar rota de exemplo</button>
+          <div class="peso">
+            <div class="peso-topo">
+              <label for="peso">Peso do histórico</label>
+              <output id="peso-valor" for="peso">2,0</output>
+            </div>
+            <input type="range" id="peso" min="0" max="5" step="0.25" value="2" disabled>
+            <div class="extremos"><span>Só distância</span><span>Maior penalidade</span></div>
+          </div>
+        </div>
+
+        <div class="resultados" aria-labelledby="titulo-resultados">
+          <h2 id="titulo-resultados">Rotas calculadas</h2>
+          <div class="resultados-conteudo">
+            <article class="rota rota-curta">
+              <span class="amostra curta" aria-hidden="true"></span>
+              <h3>Mais curta</h3>
+              <strong id="dist-curta">—</strong>
+            </article>
+            <article class="rota rota-ponderada">
+              <span class="amostra ponderada" aria-hidden="true"></span>
+              <h3>Ponderada pelo histórico</h3>
+              <strong id="dist-ponderada">—</strong>
+            </article>
+            <p class="diferenca" id="diferenca" aria-live="polite">Carregando a malha de caminhada…</p>
+          </div>
+        </div>
+      </aside>
+
+      <section class="mapa-painel" aria-label="Mapa do recorte">
+        <div id="mapa" aria-label="Mapa de Flamengo e Botafogo com opções de rota"></div>
+        <div class="controle-mapa">
+          <button class="controle" id="mostrar-cisps" type="button" aria-pressed="false" disabled><span class="icone-camadas" aria-hidden="true"></span> Áreas do ISP</button>
+          <label for="modo-mapa" class="sr-only">Ponto a marcar no mapa</label>
+          <select class="controle" id="modo-mapa" disabled>
+            <option value="origem">Marcar origem · A</option>
+            <option value="destino">Marcar destino · B</option>
+          </select>
+        </div>
+        <div class="aviso-mapa" id="aviso-mapa" role="status" hidden></div>
+        <ul class="legenda-cisp" id="legenda-cisp" aria-label="Legenda das áreas do ISP" hidden></ul>
+        <div class="fonte-mapa" id="fonte-mapa">
+          <span class="fonte-ponto" aria-hidden="true"></span> ISP-RJ · Registros de 2025
+        </div>
+      </section>
+    </section>
+
+    <section class="comparacao" aria-labelledby="titulo-comparacao">
+      <div class="texto-comparacao">
+        <h2 id="titulo-comparacao">Dijkstra × A*</h2>
+        <p>Os dois algoritmos calculam a rota ponderada com o mesmo peso. Compare o custo e quantos nós cada um explora.</p>
+      </div>
+      <div class="tabela">
+        <table>
+          <caption class="sr-only">Custo e nós explorados por algoritmo</caption>
+          <thead><tr><th scope="col">Algoritmo</th><th scope="col">Nós explorados</th><th scope="col">Custo ponderado</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Dijkstra</th><td id="dijkstra-nos">—</td><td id="dijkstra-custo">—</td></tr>
+            <tr><th scope="row">A*</th><td id="astar-nos">—</td><td id="astar-custo">—</td></tr>
+          </tbody>
+        </table>
+        <p id="comparacao-resumo" class="comparacao-resumo"></p>
+      </div>
+    </section>
+
+    <details class="metodologia" id="metodologia">
+      <summary>Como o histórico entra na rota</summary>
+      <div>
+        <p>O indicador usa os registros de roubo a transeunte de 2025 por área de delegacia (CISP). Dividimos o total pela área em km² e normalizamos pela maior densidade do recorte. Os registros podem sofrer subnotificação.</p>
+        <p>O custo de cada trecho soma sua extensão à exposição estimada multiplicada pelo peso escolhido. A exposição depende da distância percorrida em cada CISP e do índice daquela área. A malha e o indicador cobrem o recorte da simulação acadêmica.</p>
+        <p>
+          <a href="https://www.ispdados.rj.gov.br/EstSeguranca.html">Registros e dicionário do ISP-RJ</a> ·
+          <a href="https://www.ispdados.rj.gov.br/Conteudo.html">Limites das CISPs</a> ·
+          <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors, ODbL</a>
+        </p>
+      </div>
+    </details>
+    <footer>Rio a Pé <span>Projeto acadêmico · DCA3702</span></footer>
+  </main>
+</body>
+</html>

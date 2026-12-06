@@ -1,6 +1,10 @@
 # Rio a Pé
 
-Projeto da disciplina DCA3702 — Algoritmos e Estruturas de Dados II. O simulador compara rotas a pé no recorte de Flamengo e Botafogo, no município do Rio de Janeiro. A pessoa pode escolher pontos de referência, clicar no mapa e variar a penalidade associada ao histórico de roubos a transeunte.
+Projeto da disciplina DCA3702 — Algoritmos e Estruturas de Dados II. O simulador compara rotas a pé no município do Rio de Janeiro com dados históricos de roubo a transeunte. A página abre na visão municipal com o exemplo entre as estações de metrô Flamengo e Botafogo.
+
+- Para escolher a origem e o destino, busque um bairro, uma rua ou um ponto de referência, use os botões **Mapa** ou arraste os marcadores **A** e **B**.
+- Use **Ver trajeto no mapa** para aproximar as duas rotas e **Ver município inteiro** para voltar à visão geral.
+- Ajuste o peso do histórico e compare Dijkstra com A* pelo custo e pelo número de nós explorados.
 
 ## Executar
 
@@ -10,7 +14,7 @@ A página e os dados processados estão em `docs/`. Python 3 basta para iniciar 
 python -m http.server 3000 --directory docs
 ```
 
-Abra `http://localhost:3000`. A página carrega a malha, o mapa e o Leaflet de arquivos do repositório. A seleção de pontos, o cálculo das rotas e a comparação entre algoritmos rodam no navegador.
+Abra `http://localhost:3000` em um navegador recente com suporte a descompressão gzip. A seleção de pontos, o cálculo das rotas e a comparação entre algoritmos rodam no navegador. Os arquivos municipais compactados são servidos pelo próprio repositório. A página usa o mapa-base online do OpenStreetMap e tem um fundo local com o limite municipal e as vias principais.
 
 Para publicar no GitHub Pages, abra **Settings → Pages**, escolha **Deploy from a branch** e selecione a branch principal e a pasta `/docs`.
 
@@ -22,49 +26,42 @@ Para publicar no GitHub Pages, abra **Settings → Pages**, escolha **Deploy fro
 
 ## Grafo e custo
 
-- A rede dirigida tem nós e trechos de vias do OpenStreetMap. O script considera permissões de pedestres e sentido explícito em `oneway:foot`. A rede exibida para cálculo é o maior componente fortemente conectado com cobertura pelos polígonos das CISPs 9 e 10 dentro do recorte.
-- Para cada CISP, o índice divide a contagem de roubos a transeunte registrados em 2025 pela área em km² e normaliza pela maior densidade entre as duas circunscrições. A área foi calculada em SIRGAS 2000 / UTM 23S (EPSG:31983) a partir do mesmo KML usado para o cruzamento. A planilha de áreas publicada pelo ISP informa valores diferentes para essas duas CISPs. O histórico de mudanças consultado não lista as CISPs 9 ou 10.
-- A exposição de uma aresta é a soma de `metros dentro de cada CISP × índice da CISP`. Seu custo é `metros da aresta + peso × exposição`. A política para trechos na divisa usa o maior índice no pedaço com dupla cobertura. Trechos sem cobertura suficiente ficam fora da rede calculável.
-- Dijkstra e A* usam a mesma fila de prioridade e o mesmo custo. Dijkstra usa heurística zero. A* usa a distância em linha reta nas mesmas coordenadas projetadas do cálculo das arestas. A penalidade é não negativa e o comprimento exportado de cada aresta é pelo menos a distância reta entre seus nós. Assim, a heurística fornece um limite inferior consistente.
-- A página conta os nós retirados da fila com custo válido, incluindo o destino, e usa as mesmas regras nos dois algoritmos. Caminhos diferentes podem empatar no custo.
+- O grafo dirigido inclui a rede de caminhada mapeada no OpenStreetMap dentro do limite municipal. O processamento considera permissões a pedestres e sentidos explícitos em `oneway:foot`. Componentes separados, como Paquetá, podem ter rotas internas. Uma viagem entre componentes sem conexão a pé retorna uma mensagem.
+- A busca local reúne bairros da Prefeitura, nomes de vias do OpenStreetMap e pontos de referência. Escolhas no mapa e coordenadas no formato decimal `latitude, longitude` são encaixadas no nó caminhável mais próximo, até 120 metros.
+- Na escala territorial, a densidade divide os casos registrados em 2025 pela área da CISP em km². A densidade média municipal é usada em partes fora dos polígonos das CISPs. As áreas e os comprimentos são calculados em SIRGAS 2000 / UTM 23S (EPSG:31983).
+- Na grade de 200 m, a densidade divide a contagem por quadrícula pela área nominal de 0,04 km². Partes de arestas sem contagem usam a densidade média da própria aresta na escala territorial. Ambas as densidades são normalizadas pelo mesmo máximo na consulta por quadrículas. O custo é `metros da aresta + peso × exposição`.
+- Dijkstra e A* usam a mesma fila de prioridade e o mesmo custo. Dijkstra usa heurística zero. A* usa a distância em linha reta na mesma projeção métrica. A penalidade é não negativa, e o comprimento de cada aresta é pelo menos a distância reta entre seus nós. A página conta os nós retirados da fila com custo válido, incluindo o destino.
 
-Os dados do ISP são agregados por área de delegacia e pela data do registro da ocorrência. O indicador está sujeito a subnotificação e só distingue áreas com valores diferentes. Ele descreve a exposição estimada pelo modelo para fins didáticos. As coordenadas escolhidas são encaixadas no nó caminhável mais próximo, até 90 metros para escolhas feitas no mapa.
+O indicador descreve a exposição estimada a partir dos registros policiais, que estão sujeitos a subnotificação. A escala de 200 m agrega vários trechos de rua e tem o ano de 2025 como referência.
 
 ## Dados públicos e reprodução
 
-- O mapa e a malha vêm da API pública do OpenStreetMap. © OpenStreetMap contributors. O extrato e os dados derivados da rede são disponibilizados sob a Open Database License (ODbL). [Licença do OpenStreetMap](https://www.openstreetmap.org/copyright)
-- A tabela de ocorrências usa o arquivo `BaseDPEvolucaoMensalCisp.csv` e a variável `roubo_transeunte`. [Série mensal e dicionário do ISP-RJ](https://www.ispdados.rj.gov.br/EstSeguranca.html)
-- Os polígonos vêm do KML `CISPkml.rar`, com os limites disponibilizados para 2026. [Cartografia e alterações territoriais do ISP-RJ](https://www.ispdados.rj.gov.br/Conteudo.html)
+- O grafo usa um extrato PBF do OpenStreetMap distribuído pela Geo2day. © OpenStreetMap contributors. O extrato e os dados derivados da rede são disponibilizados sob a Open Database License (ODbL). [Extrato do estado do Rio de Janeiro](https://geo2day.com/south_america/brazil/southeast/rio-de-janeiro.html) · [Licença do OpenStreetMap](https://www.openstreetmap.org/copyright)
+- A Prefeitura do Rio fornece os limites do município e dos bairros. Os dados da versão municipal usam as camadas 0 e 4 do serviço. [Cartografia da Prefeitura](https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Cartografia/Limites_administrativos/MapServer)
+- A tabela por CISP usa `BaseDPEvolucaoMensalCisp.csv` e a variável `roubo_transeunte`. A cartografia usa `CISPkml.rar` e `celulas_200mshp.rar`. [Série mensal do ISP-RJ](https://www.ispdados.rj.gov.br/EstSeguranca.html) · [Cartografia do ISP-RJ](https://www.ispdados.rj.gov.br/Conteudo.html)
+- As contagens de 200 m foram agregadas da extração **Casos e Vítimas de 06/12/2026**, filtrada por **roubo a transeunte**, tipo de contagem **casos**, município do Rio de Janeiro e **data de registro em 2025**. Foram associados 15.755 casos a 4.968 das 21.942 quadrículas que cruzam a malha municipal. A publicação inclui os totais anuais por quadrícula. [ISP Microdados](https://ispconecta.rj.gov.br/microdados/) · [Nota Técnica nº 4](https://www.ispdados.rj.gov.br/Arquivos/NotaTecnica4.pdf)
 - Leaflet 1.9.4 é distribuído sob a licença BSD de 2 cláusulas. [Licença local](docs/vendor/leaflet/LICENSE)
 
-Para regenerar o mapa, use Python 3.11+ e a biblioteca de sistema `libarchive` para ler o RAR oficial. A regeneração consulta as versões atuais dos arquivos públicos, que podem receber revisões.
+Para gerar os arquivos municipais, use Python 3.11+ e a biblioteca de sistema `libarchive` para ler os RARs. Exporte as camadas municipais em GeoJSON com coordenadas WGS 84. O download dos microdados exige cadastro e aceite do termo de responsabilidade. As fontes podem receber revisões.
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python scripts/preparar_dados.py
+python scripts/preparar_municipio.py \
+  --osm dados/rio-de-janeiro.pbf \
+  --municipio dados/limite-municipal.geojson \
+  --bairros dados/bairros.geojson \
+  --cisp dados/CISPkml.rar \
+  --ocorrencias dados/BaseDPEvolucaoMensalCisp.csv \
+  --grade dados/celulas_200mshp.rar \
+  --microdados "dados/exportacao-isp.zip"
 ```
 
-Use `--osm`, `--cisp` e `--ocorrencias` para passar cópias locais das fontes. O arquivo `docs/data/grafo.json` contém nós, arestas, pontos de referência e indicadores. O arquivo `docs/data/mapa.geojson` contém as feições do mapa.
+Em **Resolução do histórico**, é possível alternar para a escala de delegacia ou testar um CSV local de 2025 com as colunas `celula` e `contagem`, com `mes` e `ano` opcionais. O CSV é processado localmente no navegador. Um zero explícito significa zero registros informados naquela célula.
 
-O [notebook de análise](notebooks/analise_rotas.ipynb) lê o grafo exportado e usa NetworkX para conferir o custo ótimo e comparar o resultado em vários pesos.
-
-## Resolução de 200 m
-
-A página abre com a grade oficial do ISP no recorte de caminhada. O arquivo `docs/data/grade-200m.json` reúne as geometrias, as frações dos trechos e as contagens anuais agregadas por célula. Para regenerar as geometrias e frações, rode `python scripts/preparar_grade.py` depois de atualizar o grafo. Use `--grade` para passar o RAR oficial ou o shapefile extraído. [Grade do ISP](https://www.ispdados.rj.gov.br/Conteudo.html) · [Nota Técnica nº 4](https://www.ispdados.rj.gov.br/Arquivos/NotaTecnica4.pdf)
-
-A extração de **Casos e Vítimas de 06/12/2026** foi filtrada por **roubo a transeunte**, tipo de contagem **casos**, município do Rio de Janeiro, CISPs 9 e 10 e **data de registro em 2025**. Dos 1.379 casos dessas duas CISPs, 813 foram associados às 132 quadrículas com contagem na rede de caminhada, 349 foram geocodificados fora da grade exibida e 217 vieram sem código de célula. As 49 quadrículas sem contagem usam o histórico da CISP no cálculo. A publicação inclui apenas os totais anuais por célula do recorte. [ISP Microdados](https://ispconecta.rj.gov.br/microdados/)
-
-A exposição usa a densidade de registros por quadrícula, calculada sobre a área nominal de 0,04 km². Partes de arestas sem contagem usam a densidade média da aresta no modelo por CISP. Ambas as densidades são normalizadas pelo mesmo máximo na consulta por quadrículas. Para comparar as escalas ou testar outro conjunto de contagens no navegador, abra **Resolução do histórico**. O CSV local deve ter `celula` e `contagem`, com `mes` e `ano` opcionais. Um zero explícito nesse CSV significa zero registros na quadrícula.
-
-Para reproduzir as contagens publicadas, baixe a exportação de **Casos e Vítimas** no ISP Microdados. O painel exige cadastro e aceite do termo de responsabilidade. Passe o ZIP ao agregador Python e incorpore o CSV resultante com Node.js.
-
-```bash
-python scripts/agregar_microdados.py caminho/exportacao-isp.zip --saida /tmp/contagens.csv
-node scripts/incorporar_contagens.mjs /tmp/contagens.csv
-```
+O [notebook de análise](notebooks/analise_rotas.ipynb) preserva o experimento original nas CISPs 9 e 10. Usa NetworkX para conferir o custo ótimo em um recorte menor e pode ser reproduzido com os arquivos originais em `docs/data/`.
 
 ## Declaração de uso de IA
 
-Nesta etapa, o ChatGPT (Codex, baseado em GPT‑6) foi usado para interpretar o enunciado, localizar as bases públicas, propor a modelagem e gerar a primeira versão do código, da página, do notebook e da documentação. Os pedidos foram feitos em linguagem natural. A validação desta versão incluiu a verificação dos arquivos públicos, a comparação de custos com NetworkX e testes de interação no Chromium. Antes da entrega, os integrantes devem registrar aqui a própria revisão e qualquer uso adicional de IA, inclusive no vídeo.
+O ChatGPT (Codex, baseado em GPT‑6) foi usado para interpretar o enunciado, localizar bases públicas, propor a modelagem e gerar o código, a página, o notebook e a documentação. Os pedidos foram feitos em linguagem natural. A validação incluiu a conferência das fontes e contagens, a comparação de custos entre algoritmos e testes de interação no Chromium. Antes da entrega, os integrantes devem registrar aqui a própria revisão e qualquer uso adicional de IA, inclusive no vídeo.

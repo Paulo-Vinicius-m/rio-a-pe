@@ -75,14 +75,14 @@ def coordenadas_kml(elemento):
     return [tuple(map(float, parte.split(",")[:2])) for parte in elemento.text.split()]
 
 
-def ler_cisps(arquivo):
+def ler_cisps(arquivo, circunscricoes=CIRCUNSCRICOES):
     geometrias = {}
     for registro in extrair_kml(arquivo).findall(".//{*}Placemark"):
         identificador = registro.find('.//{*}SimpleData[@name="CISP"]')
         if identificador is None or not identificador.text.isdigit():
             continue
         cisp = int(identificador.text)
-        if cisp not in CIRCUNSCRICOES:
+        if cisp not in circunscricoes:
             continue
         poligonos = []
         for poligono in registro.findall(".//{*}Polygon"):
@@ -92,16 +92,17 @@ def ler_cisps(arquivo):
                 coordenadas_kml(interna) for interna in internas
             ])))
         geometrias[cisp] = transform(unary_union(poligonos), PROJETAR, interleaved=False)
-    if geometrias.keys() != CIRCUNSCRICOES.keys():
+    if geometrias.keys() != circunscricoes.keys():
         raise ValueError("O arquivo não contém todos os polígonos esperados.")
     return geometrias
 
 
-def ler_indicadores(arquivo, geometrias):
+def ler_indicadores(arquivo, geometrias, circunscricoes=CIRCUNSCRICOES):
     registros = defaultdict(dict)
+    codigos = {str(codigo) for codigo in circunscricoes}
     with arquivo.open(encoding="latin-1", newline="") as entrada:
         for linha in csv.DictReader(entrada, delimiter=";"):
-            if linha["ano"] != str(PERIODO) or linha["cisp"] not in {"9", "10"}:
+            if linha["ano"] != str(PERIODO) or linha["cisp"] not in codigos:
                 continue
             cisp, mes = int(linha["cisp"]), int(linha["mes"])
             casos = linha["roubo_transeunte"].strip()
@@ -110,7 +111,7 @@ def ler_indicadores(arquivo, geometrias):
             registros[cisp][mes] = int(casos)
 
     indicadores = []
-    for cisp, descricao in CIRCUNSCRICOES.items():
+    for cisp, descricao in circunscricoes.items():
         if set(registros[cisp]) != set(range(1, 13)):
             raise ValueError(f"A CISP {cisp} não tem os 12 meses de {PERIODO}.")
         contagem = sum(registros[cisp].values())

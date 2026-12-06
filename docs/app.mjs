@@ -1,191 +1,143 @@
-import { buscarRota, criarGrafo } from "./rotas.mjs";
+import { buscarRota, criarGrafo, trocarExposicaoGrade } from "./rotas.mjs";
 import { arestasComGrade, lerContagens, lerContagensPublicadas } from "./grade.mjs";
+import { indexarNos, ligarBusca, noMaisProximo, normalizar } from "./selecionar.mjs";
 
 const L = window.L;
 const el = (id) => document.getElementById(id);
-const formatador = new Intl.NumberFormat("pt-BR");
-const formatoCusto = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
-const formatoKm = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const formatoPeso = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+const digitos = new Intl.NumberFormat("pt-BR");
+const umDecimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
+const km = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pesoPt = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+const campos = { origem: el("origem"), destino: el("destino") };
+const exemplo = { origem: "Metrô Flamengo", destino: "Metrô Botafogo", peso: 2 };
+const cores = ["#f3d991", "#edb65f", "#dc8c3b", "#cf6743", "#af403d", "#8c2533", "#681625"];
+const estado = { origem: null, destino: null, peso: 2, modelo: "cisp", marcando: false };
 
-const seletores = { origem: el("origem"), destino: el("destino") };
-const estado = {
-  origem: null,
-  destino: null,
-  personalizadas: { origem: null, destino: null },
-  peso: 2,
-};
-const exemplo = { origem: "Praça São Salvador", destino: "Entorno do Morro da Viúva", peso: 2 };
-let mapa;
-let grafo;
-let grafoCisp;
-let grafoGrade;
-let dados;
-let marcadores;
-let linhas;
-let areas;
-let grade;
-let camadaGrade;
-let contagens = new Map();
-let fonteGrade = "";
-const coresGrade = ["#f3d991", "#edb65f", "#dc8c3b", "#cf6743", "#af403d", "#8c2533", "#681625"];
+let dados, locais, grafo, indice, mapa, municipio, areas, marcadores, linhas;
+let grade, camadaGrade, celulas = [], contagens = new Map(), maxContagem = 1, fonteGrade = "";
+let rotas = [], recalculo;
 
-async function lerDados(caminho) {
-  const resposta = await fetch(caminho);
-  if (!resposta.ok) throw new Error(`Falha ao ler ${caminho}: HTTP ${resposta.status}.`);
-  return resposta.json();
+async function lerDados(nome) {
+  const resposta = await fetch(`./data/${nome}.json.gz`);
+  if (!resposta.ok || !resposta.body) throw new Error(`Falha ao ler ${nome}: HTTP ${resposta.status}.`);
+  const comprimido = resposta.body.pipeThrough(new DecompressionStream("gzip"));
+  return new Response(comprimido).json();
 }
 
 function distancia(metros) {
-  return metros < 1000 ? `${formatador.format(Math.round(metros))} m` : `${formatoKm.format(metros / 1000)} km`;
+  return metros < 1000 ? `${digitos.format(Math.round(metros))} m` : `${km.format(metros / 1000)} km`;
 }
 
 function latLng(no) {
-  const [lat, lng] = grafo.nos[no];
-  return [lat, lng];
+  return grafo.nos[no].slice(0, 2);
 }
 
-function desenharCamada(geojson, classe, pane, estilo) {
-  return L.geoJSON(geojson, {
-    filter: (feicao) => feicao.properties.classe === classe,
-    style: estilo,
-    pane,
-    interactive: false,
-  }).addTo(mapa);
+function cor(valor) {
+  return cores[Math.round(Math.sqrt(valor) * (cores.length - 1))];
 }
 
 function desenharMapa(geojson) {
-  const [oeste, sul, leste, norte] = dados.limites;
-  const cobertura = L.latLngBounds([sul, oeste], [norte, leste]);
+  const municipios = geojson.features.filter((feicao) => feicao.properties.classe === "municipio");
+  const base = L.geoJSON(municipios, {
+    pane: "base", interactive: false, color: "#a3b6a6", fillColor: "#e9eee4", fillOpacity: 1, weight: 1,
+  });
+  municipio = base.getBounds();
   mapa = L.map("mapa", {
     preferCanvas: true,
     zoomControl: false,
-    zoomSnap: 0.25,
-    minZoom: 13,
+    zoomSnap: .25,
+    minZoom: 9,
     maxZoom: 18,
-    maxBounds: cobertura.pad(0.28),
-    maxBoundsViscosity: 0.85,
+    maxBounds: municipio.pad(.34),
+    maxBoundsViscosity: .78,
     scrollWheelZoom: false,
   });
-  mapa.fitBounds(cobertura);
   mapa.attributionControl.setPrefix(false);
   mapa.attributionControl.addAttribution('<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>');
-  L.control.zoom({
-    position: "topright",
-    zoomInTitle: "Aproximar",
-    zoomOutTitle: "Afastar",
-  }).addTo(mapa);
-
-  const camadas = { agua: 350, parque: 355, edificio: 360, ruasBorda: 365, ruas: 370, cisp: 390, grade: 395, rotulos: 410, rotas: 420 };
-  for (const [nome, ordem] of Object.entries(camadas)) {
-    const camada = mapa.createPane(nome);
-    camada.style.zIndex = ordem;
-    camada.style.pointerEvents = nome === "grade" ? "auto" : "none";
+  L.control.zoom({ position: "topright", zoomInTitle: "Aproximar", zoomOutTitle: "Afastar" }).addTo(mapa);
+  for (const [nome, ordem] of Object.entries({ base: 240, vias: 245, tiles: 250, limite: 355, cisp: 390, grade: 395, rotas: 420 })) {
+    const pane = mapa.createPane(nome);
+    pane.style.zIndex = ordem;
+    pane.style.pointerEvents = nome === "grade" ? "auto" : "none";
   }
-  desenharCamada(geojson, "agua", "agua", { stroke: false, fillColor: "#c6e3ea", fillOpacity: 1 });
-  desenharCamada(geojson, "parque", "parque", { stroke: false, fillColor: "#c4dfbd", fillOpacity: 0.86 });
-  desenharCamada(geojson, "edificio", "edificio", { stroke: false, fillColor: "#cdd5c9", fillOpacity: 0.63 });
-  desenharCamada(geojson, "rua", "ruasBorda", { color: "#d4dacf", weight: 3.9, opacity: 1 });
-  desenharCamada(geojson, "avenida", "ruasBorda", { color: "#cbd4c8", weight: 5.6, opacity: 1 });
-  desenharCamada(geojson, "rua", "ruas", { color: "#fafbf7", weight: 2.9, opacity: .98 });
-  desenharCamada(geojson, "avenida", "ruas", { color: "#fffdf2", weight: 4.2, opacity: .99 });
-  desenharCamada(geojson, "caminho", "ruas", { color: "#f8f8ee", weight: 1.3, opacity: .9 });
 
+  base.addTo(mapa);
+  L.geoJSON(geojson, {
+    filter: (feicao) => feicao.properties.classe === "avenida",
+    pane: "vias", interactive: false, color: "#fff", opacity: .94, weight: 1.2,
+  }).addTo(mapa);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    pane: "tiles", maxZoom: 19, keepBuffer: 1, updateWhenIdle: true,
+  }).addTo(mapa);
+  L.geoJSON(municipios, {
+    pane: "limite", interactive: false, color: "#376f64", fill: false, weight: 1.5, dashArray: "4 4",
+  }).addTo(mapa);
   areas = L.geoJSON(geojson, {
     filter: (feicao) => feicao.properties.classe === "cisp",
-    style: (feicao) => {
-      const cor = feicao.properties.cisp === 9 ? "#956027" : "#1e7255";
-      return { color: cor, fillColor: cor, weight: 1.5, dashArray: "5 4", fillOpacity: .15 };
-    },
-    pane: "cisp",
-    interactive: false,
+    style: (feicao) => ({ color: "#875f50", fillColor: cor(feicao.properties.indice), fillOpacity: .38, weight: 1 }),
+    pane: "cisp", interactive: false,
   });
-
-  const rotulos = [
-    ["LARANJEIRAS", -22.93432, -43.18730],
-    ["FLAMENGO", -22.93288, -43.17621],
-    ["BOTAFOGO", -22.95120, -43.18750],
-    ["PARQUE DO FLAMENGO", -22.93780, -43.17091],
-    ["ENSEADA DE BOTAFOGO", -22.94330, -43.16825, "agua"],
-    ["PRAIA DE BOTAFOGO", -22.94789, -43.17810],
-  ];
-  for (const [texto, lat, lon, classe = ""] of rotulos) {
-    L.marker([lat, lon], {
-      pane: "rotulos",
-      interactive: false,
-      keyboard: false,
-      icon: L.divIcon({
-        className: `rotulo-mapa ${classe}`,
-        html: texto,
-        iconSize: [160, 16],
-        iconAnchor: [80, 8],
-      }),
-    }).addTo(mapa);
-  }
 
   marcadores = L.layerGroup().addTo(mapa);
   linhas = L.layerGroup().addTo(mapa);
-  mapa.on("click", escolherNoNoMapa);
-
-  const redimensionar = new ResizeObserver(() => mapa.invalidateSize({ pan: false }));
-  redimensionar.observe(el("mapa"));
+  mapa.on("click", (evento) => {
+    if (indice) escolherNoNoMapa(evento.latlng, el("modo-mapa").value);
+  });
+  mapa.on("moveend", atualizarGradeVisivel);
+  new ResizeObserver(() => mapa.invalidateSize({ pan: false })).observe(el("mapa"));
+  verMunicipio();
 }
 
-function carregarOpcoes() {
-  for (const seletor of Object.values(seletores)) {
-    for (const local of dados.locais) {
-      seletor.add(new Option(local.nome, String(local.no)));
-    }
+function limitesCelula({ geometry }) {
+  const limites = L.latLngBounds();
+  function visitar(coords) {
+    if (typeof coords[0] === "number") limites.extend([coords[1], coords[0]]);
+    else for (const parte of coords) visitar(parte);
   }
+  visitar(geometry.coordinates);
+  return limites;
+}
+
+function atualizarGradeVisivel() {
+  if (!camadaGrade || el("camada-mapa").value !== "grade") return;
+  const vista = mapa.getBounds().pad(.12);
+  const verVazias = mapa.getZoom() >= 13;
+  camadaGrade.clearLayers().addData(celulas
+    .filter(({ feicao, limites }) => (verVazias || contagens.has(feicao.properties.celula)) && vista.intersects(limites))
+    .map(({ feicao }) => feicao));
 }
 
 function aplicarCamada() {
-  const camada = el("camada-mapa").value;
-  for (const [tipo, sobreposicao] of [["cisp", areas], ["grade", camadaGrade]]) {
-    if (!sobreposicao) continue;
-    if (camada === tipo) sobreposicao.addTo(mapa);
-    else sobreposicao.remove();
+  const tipo = el("camada-mapa").value;
+  for (const [nome, camada] of [["cisp", areas], ["grade", camadaGrade]]) {
+    if (!camada) continue;
+    if (tipo === nome) camada.addTo(mapa);
+    else camada.remove();
   }
-  el("legenda-cisp").hidden = camada !== "cisp";
-  el("legenda-grade").hidden = camada !== "grade";
+  el("legenda-cisp").hidden = tipo !== "cisp";
+  el("legenda-grade").hidden = tipo !== "grade";
   el("legenda-grade-vazia").hidden = contagens.size > 0;
   el("legenda-grade-contagens").hidden = contagens.size === 0;
-}
-
-function pintarGrade() {
-  const maiorContagem = Math.max(1, ...contagens.values());
-  camadaGrade.setStyle(({ properties }) => {
-    const codigo = properties.celula;
-    if (!contagens.has(codigo)) {
-      return { color: "#526761", weight: 1, opacity: .6, dashArray: "3 4", fillOpacity: 0 };
-    }
-    const indice = Math.round(Math.sqrt(contagens.get(codigo) / maiorContagem) * (coresGrade.length - 1));
-    return { color: "#783c32", weight: .85, opacity: .55, dashArray: null, fillColor: coresGrade[indice], fillOpacity: .55 };
-  });
+  atualizarGradeVisivel();
 }
 
 function mudarModelo() {
-  const fino = el("modelo-risco").value === "grade" && grafoGrade;
-  grafo = fino ? grafoGrade : grafoCisp;
+  estado.modelo = el("modelo-risco").value;
+  const fino = estado.modelo === "grade";
   el("resolucao-ativa").textContent = fino ? "Grade de 200 m" : "Por delegacia";
-  el("fonte-modelo").textContent = fino ? fonteGrade : "ISP-RJ · Registros de 2025";
+  el("fonte-modelo").textContent = fino ? fonteGrade : `ISP-RJ · Registros de ${dados.periodo}`;
   el("camada-mapa").value = fino ? "grade" : "cisp";
   aplicarCamada();
-  ajustarEnquadramento(atualizarRotas());
+  atualizarRotas();
 }
 
-function ativarContagens(novasContagens, fonte) {
-  const novasArestas = arestasComGrade(dados, grade, novasContagens);
-  grafoGrade = criarGrafo({ nos: dados.nos, arestas: novasArestas });
-  contagens = novasContagens;
+function ativarContagens(valores, fonte) {
+  contagens = valores;
+  maxContagem = Math.max(1, ...contagens.values());
   fonteGrade = fonte;
-  pintarGrade();
-
   const mensagem = el("situacao-grade");
-  const total = grade.celulas.features.length;
   mensagem.dataset.erro = "false";
-  mensagem.textContent =
-    `${formatador.format(contagens.size)} de ${formatador.format(total)} quadrículas com contagem. Trechos sem contagem usam o histórico por delegacia.`;
+  mensagem.textContent = `${digitos.format(contagens.size)} de ${digitos.format(celulas.length)} quadrículas com contagem. Trechos sem contagem usam o histórico territorial.`;
   el("seletor-resolucao").hidden = false;
   el("modelo-risco").value = "grade";
   mudarModelo();
@@ -199,8 +151,12 @@ async function importarContagens(evento) {
   campo.disabled = true;
   try {
     if (arquivo.size > 5_000_000) throw new Error("O CSV agregado deve ter até 5 MB.");
-    const codigos = new Set(grade.celulas.features.map((item) => item.properties.celula));
+    const codigos = new Set(celulas.map(({ feicao }) => feicao.properties.celula));
     const novasContagens = lerContagens(await arquivo.text(), codigos, dados.periodo);
+    mensagem.textContent = "Cruzando as contagens com a rede de caminhada…";
+    const trechos = await lerDados("grade-municipal-trechos");
+    const novasArestas = arestasComGrade(dados, { ...grade, trechos }, novasContagens);
+    trocarExposicaoGrade(grafo, novasArestas);
     ativarContagens(novasContagens, `ISP-RJ · CSV local de ${dados.periodo}`);
   } catch (erro) {
     mensagem.dataset.erro = "true";
@@ -214,161 +170,145 @@ async function importarContagens(evento) {
 async function carregarGrade() {
   const mensagem = el("situacao-grade");
   try {
-    grade = await lerDados("./data/grade-200m.json");
-    camadaGrade = L.geoJSON(grade.celulas, {
+    grade = await lerDados("grade-municipal");
+    celulas = grade.celulas.features.map(feicao => ({ feicao, limites: limitesCelula(feicao) }));
+    camadaGrade = L.geoJSON(null, {
       pane: "grade",
-      onEachFeature: (feicao, camada) => {
-        camada.bindTooltip(() => {
-          const codigo = feicao.properties.celula;
-          const total = contagens.get(codigo);
-          const rotulo = document.createElement("span");
-          rotulo.textContent = contagens.has(codigo)
-            ? `Célula ${codigo} · ${formatador.format(total)} ${total === 1 ? "registro" : "registros"}`
-            : `Célula ${codigo} · sem contagem`;
-          return rotulo;
-        }, { sticky: true, direction: "top" });
+      style: ({ properties }) => {
+        const total = contagens.get(properties.celula);
+        return total === undefined
+          ? { color: "#5a7368", weight: .8, opacity: .58, dashArray: "3 4", fillOpacity: 0 }
+          : { color: "#783c32", weight: .75, opacity: .58, fillColor: cor(total / maxContagem), fillOpacity: .51 };
       },
+      onEachFeature: (feicao, camada) => camada.bindTooltip(() => {
+        const codigo = feicao.properties.celula;
+        const total = contagens.get(codigo);
+        const rotulo = document.createElement("span");
+        rotulo.textContent = total === undefined ? `Célula ${codigo} · sem contagem`
+          : `Célula ${codigo} · ${digitos.format(total)} ${total === 1 ? "registro" : "registros"}`;
+        return rotulo;
+      }, { sticky: true, direction: "top" }),
     });
-    pintarGrade();
     el("camada-mapa").querySelector('[value="grade"]').disabled = false;
     el("contagens-grade").disabled = false;
+    const contagensPublicadas = lerContagensPublicadas(grade, dados.periodo);
+    ativarContagens(contagensPublicadas, `ISP-RJ · Grade de 200 m · ${dados.periodo}`);
+    el("instrucao-grade").textContent = `As contagens do ISP de ${dados.periodo} já estão no mapa. Você pode testar outro CSV com as colunas celula e contagem no navegador.`;
   } catch (erro) {
     console.error(erro);
     mensagem.dataset.erro = "true";
-    mensagem.textContent = "Falha ao carregar a grade oficial de 200 m. Recarregue para tentar novamente.";
-    return;
-  }
-
-  mensagem.textContent = "Aguardando o CSV de contagens do ISP Microdados.";
-  if (grade.historico) {
-    try {
-      const contagensPublicadas = lerContagensPublicadas(grade, dados.periodo);
-      ativarContagens(contagensPublicadas, `ISP-RJ · Contagens por quadrícula de ${dados.periodo}`);
-      el("instrucao-grade").textContent =
-        `As contagens do ISP de ${dados.periodo} já estão no mapa. Você pode testar outro CSV com as colunas celula e contagem no navegador.`;
-    } catch (erro) {
-      console.error(erro);
-      mensagem.dataset.erro = "true";
-      mensagem.textContent = "As contagens publicadas são incompatíveis com esta grade. Você pode importar um CSV.";
-    }
+    mensagem.textContent = "Falha ao carregar a grade de 200 m. O histórico por delegacia continua disponível.";
   }
 }
 
-function sincronizarSeletor(tipo) {
-  const seletor = seletores[tipo];
-  const anterior = seletor.querySelector("[data-personalizado]");
-  anterior?.remove();
-  if (estado.personalizadas[tipo] !== null) {
-    const personalizado = new Option("Ponto escolhido no mapa", String(estado[tipo]));
-    personalizado.dataset.personalizado = "";
-    seletor.add(personalizado);
-  }
-  seletor.value = String(estado[tipo]);
+function noPerto(ponto) {
+  return noMaisProximo(indice, grafo.nos, ponto, (a, b) => mapa.distance(a, b));
 }
 
-function noMaisProximo(ponto) {
-  let no = null;
-  let distanciaMinima = Infinity;
-  for (let indice = 0; indice < grafo.nos.length; indice += 1) {
-    const distanciaAtual = mapa.distance(ponto, latLng(indice));
-    if (distanciaAtual < distanciaMinima) {
-      no = indice;
-      distanciaMinima = distanciaAtual;
-    }
-  }
-  return { no, distancia: distanciaMinima };
+function coordenadaBusca(texto) {
+  const numeros = texto.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)$/);
+  if (!numeros) return null;
+  const lat = Number(numeros[1]), lng = Number(numeros[2]);
+  if (!municipio.contains([lat, lng])) return null;
+  const { no, distancia: metros } = noPerto({ lat, lng });
+  return metros <= 120 ? { no, nome: `${lat.toFixed(5)}, ${lng.toFixed(5)}` } : null;
 }
 
-function escolherNoNoMapa(evento) {
-  const proximo = noMaisProximo(evento.latlng);
+function sinalizarMarcacao(tipo, ativo) {
+  estado.marcando = ativo;
+  el("modo-mapa").value = tipo;
+  el("mapa").classList.toggle("marcando", ativo);
+  for (const nome of Object.keys(campos)) el(`marcar-${nome}`).setAttribute("aria-pressed", String(ativo && nome === tipo));
   const aviso = el("aviso-mapa");
-  if (proximo.distancia > 90) {
-    aviso.textContent = "Escolha um ponto a até 90 m da rede de caminhada.";
-    aviso.hidden = false;
-    return;
-  }
-  aviso.hidden = true;
-  const tipo = el("modo-mapa").value;
-  estado[tipo] = proximo.no;
-  estado.personalizadas[tipo] = dados.locais.some((local) => local.no === proximo.no) ? null : proximo.no;
-  sincronizarSeletor(tipo);
-  el("modo-mapa").value = tipo === "origem" ? "destino" : "origem";
+  aviso.hidden = !ativo;
+  aviso.textContent = tipo === "origem" ? "Clique na rede de caminhada para marcar a origem." : "Clique na rede de caminhada para marcar o destino.";
+}
+
+function guardarLocal(tipo, local, enquadrar = false) {
+  estado[tipo] = local;
+  campos[tipo].value = local.nome;
   atualizarRotas();
+  if (enquadrar) ajustarEnquadramento();
 }
 
-function ajustarEnquadramento(rotas) {
-  const pontos = L.latLngBounds([latLng(estado.origem), latLng(estado.destino)]);
-  if (el("mapa").clientWidth < 550) {
-    for (const rota of rotas) {
-      for (const no of rota.caminho) pontos.extend(latLng(no));
-    }
-    mapa.fitBounds(pontos, {
-      paddingTopLeft: [27, 59], paddingBottomRight: [27, 47], maxZoom: 15.75, animate: false,
-    });
+function escolherNoNoMapa(ponto, tipo) {
+  const proximo = noPerto(ponto);
+  if (proximo.distancia > 120) {
+    const mensagem = el("aviso-mapa");
+    mensagem.textContent = "Aproxime o mapa e escolha um ponto perto de uma via caminhável.";
+    mensagem.hidden = false;
+    renderizarMarcadores();
     return;
   }
-  mapa.fitBounds(pontos.pad(0.16), { padding: [54, 54], maxZoom: 15.75, animate: false });
+  const [lat, lon] = latLng(proximo.no);
+  guardarLocal(tipo, { no: proximo.no, nome: `${lat.toFixed(5)}, ${lon.toFixed(5)}` });
+  sinalizarMarcacao(tipo === "origem" ? "destino" : "origem", estado.marcando && tipo === "origem");
 }
 
-function restaurarExemplo() {
+function verMunicipio() {
+  mapa.fitBounds(municipio, { padding: [15, 23], animate: false });
+}
+
+function ajustarEnquadramento() {
+  const pontos = L.latLngBounds([latLng(estado.origem.no), latLng(estado.destino.no)]);
+  for (const rota of rotas) for (const no of rota.caminho) pontos.extend(latLng(no));
+  mapa.fitBounds(pontos, {
+    paddingTopLeft: [38, 84], paddingBottomRight: [38, 51], maxZoom: 16, animate: false,
+  });
+}
+
+function restaurarExemplo(enquadrar) {
   estado.peso = exemplo.peso;
-  for (const tipo of Object.keys(seletores)) {
-    estado[tipo] = dados.locais.find((local) => local.nome === exemplo[tipo]).no;
-    estado.personalizadas[tipo] = null;
-    sincronizarSeletor(tipo);
+  for (const tipo of Object.keys(campos)) {
+    estado[tipo] = locais.find((local) => local.nome === exemplo[tipo]) ?? locais[0];
+    campos[tipo].value = estado[tipo].nome;
   }
   el("peso").value = estado.peso;
-  el("aviso-mapa").hidden = true;
-  el("modo-mapa").value = "origem";
-  ajustarEnquadramento(atualizarRotas());
+  sinalizarMarcacao("origem", false);
+  atualizarRotas();
+  if (enquadrar) ajustarEnquadramento();
 }
 
 function renderizarMarcadores() {
   marcadores.clearLayers();
-  for (const tipo of Object.keys(seletores)) {
+  for (const tipo of Object.keys(campos)) {
     const letra = tipo === "origem" ? "A" : "B";
-    if (tipo === "destino" && estado.origem === estado.destino) continue;
-    const rotulo = seletores[tipo].selectedOptions[0]?.textContent ?? "Ponto escolhido";
-    L.marker(latLng(estado[tipo]), {
-      title: `${letra} · ${rotulo}`,
-      alt: `${letra} · ${rotulo}`,
-      icon: L.divIcon({
-        html: letra,
-        className: `terminal-mapa ${tipo}`,
-        iconSize: [31, 31],
-        iconAnchor: [15, 15],
-      }),
-    }).addTo(marcadores);
+    if (tipo === "destino" && estado.origem.no === estado.destino.no) continue;
+    const { no, nome } = estado[tipo];
+    L.marker(latLng(no), {
+      title: `${letra} · ${nome}`, alt: `${letra} · ${nome}`, draggable: true,
+      icon: L.divIcon({ html: letra, className: `terminal-mapa ${tipo}`, iconSize: [31, 31], iconAnchor: [15, 15] }),
+    }).on("dragend", (evento) => escolherNoNoMapa(evento.target.getLatLng(), tipo)).addTo(marcadores);
   }
 }
 
 function adicionarLinha(caminho, estilo) {
-  L.polyline(caminho.map(latLng), {
-    pane: "rotas",
-    interactive: false,
-    smoothFactor: 0,
-    ...estilo,
-  }).addTo(linhas);
+  L.polyline(caminho.map(latLng), { pane: "rotas", interactive: false, smoothFactor: 0, ...estilo }).addTo(linhas);
+}
+
+function mostrarPeso() {
+  el("peso-valor").value = pesoPt.format(estado.peso);
+  el("peso").style.setProperty("--progresso", `${100 * estado.peso / Number(el("peso").max)}%`);
 }
 
 function atualizarRotas() {
-  el("peso-valor").value = formatoPeso.format(estado.peso);
-  el("peso").style.setProperty("--progresso", `${100 * estado.peso / Number(el("peso").max)}%`);
+  clearTimeout(recalculo);
+  mostrarPeso();
   renderizarMarcadores();
   linhas.clearLayers();
 
-  const curta = buscarRota(grafo, estado.origem, estado.destino, 0);
-  const ponderada = buscarRota(grafo, estado.origem, estado.destino, estado.peso);
-  const dijkstra = buscarRota(grafo, estado.origem, estado.destino, estado.peso, "dijkstra");
-  if (!curta || !ponderada || !dijkstra) {
-    for (const id of ["dist-curta", "dist-ponderada", "dijkstra-nos", "dijkstra-custo", "astar-nos", "astar-custo"]) {
-      el(id).textContent = "—";
-    }
+  const { origem, destino, peso, modelo } = estado;
+  const curta = buscarRota(grafo, origem.no, destino.no, 0, "astar", modelo);
+  if (!curta) {
+    rotas = [];
+    for (const id of ["dist-curta", "dist-ponderada", "dijkstra-nos", "dijkstra-custo", "astar-nos", "astar-custo"]) el(id).textContent = "—";
     el("comparacao-resumo").textContent = "";
-    el("diferenca").textContent = "Nenhum percurso encontrado entre os pontos.";
-    return [];
+    el("diferenca").textContent = "Nenhuma conexão a pé foi encontrada entre esses pontos.";
+    return;
   }
-
+  const ponderada = peso === 0 ? curta : buscarRota(grafo, origem.no, destino.no, peso, "astar", modelo);
+  const dijkstra = buscarRota(grafo, origem.no, destino.no, peso, "dijkstra", modelo);
+  rotas = [curta, ponderada];
   const mesmoCaminho = curta.caminho.length === ponderada.caminho.length
     && curta.caminho.every((no, i) => no === ponderada.caminho[i]);
   adicionarLinha(curta.caminho, { color: "#fff", weight: 9 });
@@ -378,88 +318,81 @@ function atualizarRotas() {
 
   el("dist-curta").textContent = distancia(curta.metros);
   el("dist-ponderada").textContent = distancia(ponderada.metros);
-  const metrosExtras = Math.round(ponderada.metros - curta.metros);
-  const reducao = curta.exposicao > 0 ? (1 - ponderada.exposicao / curta.exposicao) * 100 : 0;
-  if (estado.origem === estado.destino) {
+  if (origem.no === destino.no) {
     el("diferenca").textContent = "Origem e destino coincidem.";
   } else if (mesmoCaminho) {
     el("diferenca").textContent = "Os dois critérios retornaram o mesmo trajeto.";
   } else {
-    const diferenca = metrosExtras > 0 ? `+${distancia(metrosExtras)}` : "Mesma distância";
-    const queda = Math.round(reducao);
-    const nota = queda > 0 ? `${formatador.format(queda)}% menos exposição estimada` : "exposição estimada semelhante";
+    const extras = Math.round(ponderada.metros - curta.metros);
+    const reducao = curta.exposicao > 0 ? Math.round(100 * (1 - ponderada.exposicao / curta.exposicao)) : 0;
+    const diferenca = extras > 0 ? `+${distancia(extras)}` : "Mesma distância";
+    const nota = reducao > 0 ? `${digitos.format(reducao)}% menos exposição estimada` : "exposição estimada semelhante";
     el("diferenca").textContent = `${diferenca} · ${nota}`;
   }
 
-  el("dijkstra-nos").textContent = formatador.format(dijkstra.expandidos);
-  el("dijkstra-custo").textContent = formatoCusto.format(dijkstra.custo);
-  el("astar-nos").textContent = formatador.format(ponderada.expandidos);
-  el("astar-custo").textContent = formatoCusto.format(ponderada.custo);
+  el("dijkstra-nos").textContent = digitos.format(dijkstra.expandidos);
+  el("dijkstra-custo").textContent = umDecimal.format(dijkstra.custo);
+  el("astar-nos").textContent = digitos.format(ponderada.expandidos);
+  el("astar-custo").textContent = umDecimal.format(ponderada.custo);
   const economia = dijkstra.expandidos - ponderada.expandidos;
-  const mesmoCusto = Math.abs(dijkstra.custo - ponderada.custo) <= 1e-7;
+  const mesmoCusto = Math.abs(dijkstra.custo - ponderada.custo) <= Math.max(1e-7, dijkstra.custo * 1e-10);
   if (!mesmoCusto) {
     el("comparacao-resumo").textContent = "Os algoritmos retornaram custos diferentes para esta consulta.";
   } else if (economia > 0) {
-    el("comparacao-resumo").textContent = `Neste percurso, A* explorou ${formatador.format(economia)} nós a menos e obteve o mesmo custo.`;
+    el("comparacao-resumo").textContent = `Neste percurso, A* explorou ${digitos.format(economia)} nós a menos e obteve o mesmo custo.`;
   } else {
     el("comparacao-resumo").textContent = "Os algoritmos obtiveram o mesmo custo neste percurso.";
   }
-  return [curta, ponderada];
 }
 
 function ativarControles() {
-  for (const tipo of Object.keys(seletores)) {
-    seletores[tipo].addEventListener("change", () => {
-      estado[tipo] = Number(seletores[tipo].value);
-      estado.personalizadas[tipo] = seletores[tipo].selectedOptions[0].hasAttribute("data-personalizado") ? estado[tipo] : null;
-      el("aviso-mapa").hidden = true;
-      ajustarEnquadramento(atualizarRotas());
+  for (const [tipo, campo] of Object.entries(campos)) {
+    ligarBusca(campo, el(`sugestoes-${tipo}`), locais, local => {
+      sinalizarMarcacao(tipo === "origem" ? "destino" : "origem", false);
+      guardarLocal(tipo, local, true);
+    }, () => estado[tipo].nome, coordenadaBusca);
+    el(`marcar-${tipo}`).addEventListener("click", () => {
+      sinalizarMarcacao(tipo, true);
+      el("mapa").focus({ preventScroll: true });
+      if (window.innerWidth < 761) el("mapa").scrollIntoView({ block: "center" });
     });
   }
   el("inverter").addEventListener("click", () => {
     [estado.origem, estado.destino] = [estado.destino, estado.origem];
-    [estado.personalizadas.origem, estado.personalizadas.destino] = [
-      estado.personalizadas.destino, estado.personalizadas.origem,
-    ];
-    sincronizarSeletor("origem");
-    sincronizarSeletor("destino");
+    for (const tipo of Object.keys(campos)) campos[tipo].value = estado[tipo].nome;
     atualizarRotas();
   });
-  el("exemplo").addEventListener("click", restaurarExemplo);
+  el("exemplo").addEventListener("click", () => restaurarExemplo(true));
+  el("ver-trajeto").addEventListener("click", ajustarEnquadramento);
+  el("ver-cidade").addEventListener("click", verMunicipio);
   el("peso").addEventListener("input", () => {
     estado.peso = Number(el("peso").value);
-    atualizarRotas();
+    mostrarPeso();
+    clearTimeout(recalculo);
+    recalculo = setTimeout(atualizarRotas, 100);
   });
+  el("modo-mapa").addEventListener("change", evento => sinalizarMarcacao(evento.currentTarget.value, true));
   el("camada-mapa").addEventListener("change", aplicarCamada);
   el("contagens-grade").addEventListener("change", importarContagens);
   el("modelo-risco").addEventListener("change", mudarModelo);
-  document.querySelector('a[href="#metodologia"]').addEventListener("click", () => {
-    el("metodologia").open = true;
-  });
-  for (const id of ["origem", "destino", "inverter", "exemplo", "peso", "modo-mapa", "camada-mapa"]) {
-    el(id).disabled = false;
-  }
+  document.querySelector('a[href="#metodologia"]').addEventListener("click", () => { el("metodologia").open = true; });
+  for (const id of ["origem", "destino", "marcar-origem", "marcar-destino", "inverter", "exemplo", "ver-trajeto", "ver-cidade", "peso", "modo-mapa", "camada-mapa"]) el(id).disabled = false;
 }
 
 try {
-  const [grafoJson, geojson] = await Promise.all([lerDados("./data/grafo.json"), lerDados("./data/mapa.geojson")]);
+  const [grafoJson, catalogo] = await Promise.all([
+    lerDados("grafo-municipal"), lerDados("locais-municipais"), lerDados("mapa-municipal").then(desenharMapa),
+  ]);
   dados = grafoJson;
-  grafoCisp = criarGrafo(dados);
-  grafo = grafoCisp;
-  for (const area of dados.indicadores) {
-    const linha = document.createElement("li");
-    linha.dataset.cisp = area.cisp;
-    linha.textContent = `CISP ${area.cisp} · ${area.nome}`;
-    el("legenda-cisp").append(linha);
-  }
-  desenharMapa(geojson);
-  carregarOpcoes();
-  restaurarExemplo();
+  locais = catalogo.map(local => ({ ...local, busca: normalizar(local.nome) }));
+  grafo = criarGrafo(dados);
+  indice = indexarNos(grafo.nos);
+  restaurarExemplo(false);
   ativarControles();
   await carregarGrade();
 } catch (erro) {
   console.error(erro);
-  el("erro").textContent = "Falha ao carregar o mapa. Abra a página por um servidor HTTP e recarregue para tentar novamente.";
+  el("erro").textContent = "Falha ao carregar a malha municipal. Abra a página por um servidor HTTP e recarregue.";
   el("erro").hidden = false;
-  el("diferenca").textContent = "O cálculo depende da malha de caminhada.";
+  el("diferenca").textContent = "Os dados de caminhada continuam indisponíveis.";
 }

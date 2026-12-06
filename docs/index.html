@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f7f4">
   <title>Rio a Pé · Comparador de rotas</title>
-  <meta name="description" content="Compare distâncias e exposição histórica estimada em rotas a pé entre Flamengo e Botafogo.">
+  <meta name="description" content="Compare distâncias e exposição histórica estimada em rotas a pé no município do Rio de Janeiro.">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="./estilo.css">
@@ -30,7 +30,7 @@
     <section class="introducao" aria-labelledby="titulo">
       <p class="recorte"><span class="pino" aria-hidden="true"></span> Rio de Janeiro, RJ</p>
       <h1 id="titulo">Compare caminhos<br class="mobile-only"> a pé no Rio<span>.</span></h1>
-      <p>Explore como a distância e o histórico de roubos mudam uma rota entre Flamengo e Botafogo.</p>
+      <p>Escolha qualquer ponto da rede de caminhada do município e compare a distância com o histórico de roubos.</p>
     </section>
 
     <div id="erro" class="erro" role="alert" hidden></div>
@@ -38,19 +38,30 @@
       <aside class="painel">
         <div class="planejamento">
           <h2>Planeje sua rota</h2>
-          <p class="orientacao">Escolha os pontos ou marque-os no mapa.</p>
+          <p class="orientacao">Busque um bairro, uma rua ou um ponto de referência.</p>
           <div class="trajeto">
             <div class="locais">
-              <label for="origem"><span class="bolha">A</span><span>Origem</span>
-                <select id="origem" disabled></select>
-              </label>
-              <label for="destino"><span class="bolha bolha-destino">B</span><span>Destino</span>
-                <select id="destino" disabled></select>
-              </label>
+              <div class="campo-local">
+                <span class="bolha" aria-hidden="true">A</span>
+                <label for="origem">Origem</label>
+                <input id="origem" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugestoes-origem" autocomplete="off" placeholder="Buscar origem" disabled>
+                <button type="button" id="marcar-origem" class="marcar" aria-label="Marcar origem no mapa" aria-pressed="false" disabled><span class="pino" aria-hidden="true"></span> Mapa</button>
+                <ul id="sugestoes-origem" class="sugestoes" role="listbox" aria-label="Sugestões de origem" hidden></ul>
+              </div>
+              <div class="campo-local">
+                <span class="bolha bolha-destino" aria-hidden="true">B</span>
+                <label for="destino">Destino</label>
+                <input id="destino" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugestoes-destino" autocomplete="off" placeholder="Buscar destino" disabled>
+                <button type="button" id="marcar-destino" class="marcar" aria-label="Marcar destino no mapa" aria-pressed="false" disabled><span class="pino" aria-hidden="true"></span> Mapa</button>
+                <ul id="sugestoes-destino" class="sugestoes" role="listbox" aria-label="Sugestões de destino" hidden></ul>
+              </div>
             </div>
             <button class="inverter" id="inverter" type="button" aria-label="Inverter origem e destino" title="Inverter origem e destino" disabled>⇅</button>
           </div>
-          <button class="botao-exemplo" id="exemplo" type="button" disabled>Restaurar rota de exemplo</button>
+          <div class="atalhos">
+            <button class="botao-exemplo" id="exemplo" type="button" disabled>Restaurar rota de exemplo</button>
+            <button class="botao-exemplo" id="ver-trajeto" type="button" disabled>Ver trajeto no mapa</button>
+          </div>
           <div class="peso">
             <div class="peso-topo">
               <label for="peso">Peso do histórico</label>
@@ -94,7 +105,7 @@
       </aside>
 
       <section class="mapa-painel" aria-label="Mapa do recorte">
-        <div id="mapa" aria-label="Mapa de Flamengo e Botafogo com opções de rota"></div>
+        <div id="mapa" aria-label="Mapa do município do Rio de Janeiro com seleção de origem e destino"></div>
         <div class="controle-mapa">
           <label for="camada-mapa" class="sr-only">Camada do ISP no mapa</label>
           <select class="controle" id="camada-mapa" disabled>
@@ -109,7 +120,11 @@
           </select>
         </div>
         <div class="aviso-mapa" id="aviso-mapa" role="status" hidden></div>
-        <ul class="legenda-cisp" id="legenda-cisp" aria-label="Legenda das áreas do ISP" hidden></ul>
+        <button type="button" class="controle ver-cidade" id="ver-cidade" disabled>Ver município inteiro</button>
+        <div class="legenda-grade" id="legenda-cisp" hidden>
+          <strong>Áreas de delegacia · 2025</strong>
+          <div class="escala-grade"><span>Menor densidade</span><span>Maior densidade</span></div>
+        </div>
         <div class="legenda-grade" id="legenda-grade" hidden>
           <strong>Grade oficial de 200 m</strong>
           <span id="legenda-grade-vazia">Importe contagens para colorir as células.</span>
@@ -146,12 +161,13 @@
       <summary>Como o histórico entra na rota</summary>
       <div>
         <p>O indicador usa os registros de roubo a transeunte de 2025 por área de delegacia (CISP). Dividimos o total pela área em km² e normalizamos pela maior densidade do recorte. Os registros podem sofrer subnotificação.</p>
-        <p>O custo de cada trecho soma sua extensão à exposição estimada multiplicada pelo peso escolhido. A exposição depende da distância percorrida em cada CISP e do índice daquela área. A malha e o indicador cobrem o recorte da simulação acadêmica.</p>
+        <p>O custo de cada trecho soma sua extensão à exposição estimada multiplicada pelo peso escolhido. A rede cobre o município e usa os caminhos a pé mapeados no OpenStreetMap. Travessias por barca ou outros modos de transporte ficam fora da simulação.</p>
         <p>A grade de 200 m usa a densidade de registros de cada quadrícula e o comprimento do trecho dentro dela. As contagens publicadas vêm do ISP Microdados, na categoria roubo a transeunte, com data de registro em 2025. As partes sem contagem usam a densidade média da aresta no modelo por CISP.</p>
         <p>
           <a href="https://www.ispdados.rj.gov.br/EstSeguranca.html">Registros e dicionário do ISP-RJ</a> ·
           <a href="https://www.ispdados.rj.gov.br/Conteudo.html">Limites das CISPs</a> ·
           <a href="https://www.ispdados.rj.gov.br/Arquivos/NotaTecnica4.pdf">Geocodificação e grade de 200 m</a> ·
+          <a href="https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Cartografia/Limites_administrativos/MapServer">Limites municipais e bairros</a> ·
           <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors, ODbL</a>
         </p>
       </div>

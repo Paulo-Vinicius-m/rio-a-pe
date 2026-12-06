@@ -35,14 +35,30 @@ class FilaDePrioridade {
 }
 
 export function criarGrafo(dados) {
-  const vizinhos = dados.nos.map(() => []);
-  for (const [origem, destino, metros, exposicao] of dados.arestas) {
-    vizinhos[origem].push({ destino, metros, exposicao });
+  const offsets = new Uint32Array(dados.nos.length + 1);
+  for (const [origem] of dados.arestas) offsets[origem + 1] += 1;
+  for (let no = 1; no < offsets.length; no += 1) offsets[no] += offsets[no - 1];
+  const posicoes = offsets.slice();
+  const vizinhos = new Uint32Array(dados.arestas.length);
+  const metragem = new Float64Array(dados.arestas.length);
+  const exposicaoCisp = new Float64Array(dados.arestas.length);
+  const exposicaoGrade = new Float64Array(dados.arestas.length);
+  for (const [origem, destino, metros, cisp, grade] of dados.arestas) {
+    const i = posicoes[origem]++;
+    vizinhos[i] = destino;
+    metragem[i] = metros;
+    exposicaoCisp[i] = cisp;
+    exposicaoGrade[i] = grade ?? cisp;
   }
-  return { nos: dados.nos, vizinhos };
+  return { nos: dados.nos, offsets, vizinhos, metragem, exposicaoCisp, exposicaoGrade };
 }
 
-export function buscarRota(grafo, origem, destino, peso, algoritmo = "astar") {
+export function trocarExposicaoGrade(grafo, arestas) {
+  const posicoes = grafo.offsets.slice();
+  for (const [origem, , , exposicao] of arestas) grafo.exposicaoGrade[posicoes[origem]++] = exposicao;
+}
+
+export function buscarRota(grafo, origem, destino, peso, algoritmo = "astar", modelo = "cisp") {
   const quantidade = grafo.nos.length;
   if (!Number.isInteger(origem) || !Number.isInteger(destino)
       || origem < 0 || destino < 0 || origem >= quantidade || destino >= quantidade) {
@@ -60,7 +76,9 @@ export function buscarRota(grafo, origem, destino, peso, algoritmo = "astar") {
   }
 
   const custos = new Float64Array(quantidade).fill(Infinity);
-  const anteriores = new Array(quantidade);
+  const anteriores = new Uint32Array(quantidade);
+  const arestasAnteriores = new Uint32Array(quantidade);
+  const exposicoes = modelo === "grade" ? grafo.exposicaoGrade : grafo.exposicaoCisp;
   const fila = new FilaDePrioridade();
   custos[origem] = 0;
   fila.inserir({ no: origem, custo: 0, prioridade: heuristica(origem) });
@@ -76,24 +94,26 @@ export function buscarRota(grafo, origem, destino, peso, algoritmo = "astar") {
       let exposicao = 0;
       let no = destino;
       while (no !== origem) {
-        const anterior = anteriores[no];
-        metros += anterior.aresta.metros;
-        exposicao += anterior.aresta.exposicao;
-        no = anterior.no;
+        const anterior = arestasAnteriores[no];
+        metros += grafo.metragem[anterior];
+        exposicao += exposicoes[anterior];
+        no = anteriores[no];
         caminho.push(no);
       }
       return { caminho: caminho.reverse(), custo: atual.custo, metros, exposicao, expandidos };
     }
 
-    for (const aresta of grafo.vizinhos[atual.no]) {
-      const custo = atual.custo + (aresta.metros + peso * aresta.exposicao);
-      if (custo >= custos[aresta.destino]) continue;
-      custos[aresta.destino] = custo;
-      anteriores[aresta.destino] = { no: atual.no, aresta };
+    for (let i = grafo.offsets[atual.no]; i < grafo.offsets[atual.no + 1]; i += 1) {
+      const vizinho = grafo.vizinhos[i];
+      const custo = atual.custo + (grafo.metragem[i] + peso * exposicoes[i]);
+      if (custo >= custos[vizinho]) continue;
+      custos[vizinho] = custo;
+      anteriores[vizinho] = atual.no;
+      arestasAnteriores[vizinho] = i;
       fila.inserir({
-        no: aresta.destino,
+        no: vizinho,
         custo,
-        prioridade: custo + heuristica(aresta.destino),
+        prioridade: custo + heuristica(vizinho),
       });
     }
   }

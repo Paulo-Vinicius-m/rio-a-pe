@@ -50,6 +50,14 @@ Use `--osm`, `--cisp` e `--ocorrencias` para passar cópias locais das fontes. O
 
 O [notebook de análise](notebooks/analise_rotas.ipynb) lê o grafo exportado e usa NetworkX para conferir o custo ótimo e comparar o resultado em vários pesos.
 
+## Resolução de 200 m
+
+A página exibe a grade oficial do ISP no recorte de caminhada. O arquivo `docs/data/grade-200m.json` contém apenas a geometria das quadrículas e a fração de cada trecho em cada quadrícula. Para regenerá-lo, rode `python scripts/preparar_grade.py` depois de atualizar o grafo. Use `--grade` para passar o RAR oficial ou o shapefile extraído. [Grade do ISP](https://www.ispdados.rj.gov.br/Conteudo.html) · [Nota Técnica nº 4](https://www.ispdados.rj.gov.br/Arquivos/NotaTecnica4.pdf)
+
+Para usar essa escala no cálculo, obtenha a base **Casos e Vítimas**, filtre **roubo a transeunte** no município do Rio de Janeiro pela **data de registro em 2025** e some as ocorrências por código de célula. Exporte somente `celula` e `contagem` para um CSV UTF-8 separado por ponto e vírgula ou vírgula. O importador também aceita `mes` para contagens mensais e `ano` para validar o período. Na página, abra **Resolução do histórico** e selecione o arquivo. O painel oficial exige cadastro e aceite do termo de responsabilidade. [ISP Microdados](https://ispconecta.rj.gov.br/microdados/)
+
+O arquivo é processado no navegador e fica na memória da página até ela ser recarregada. Com as contagens importadas, a exposição usa a densidade de registros por quadrícula, calculada sobre a área nominal de 0,04 km². Partes de arestas sem contagem usam a densidade média da aresta no modelo por CISP. Ambas as densidades são normalizadas pelo mesmo máximo na consulta por quadrículas. Um zero explícito no CSV significa zero registros na quadrícula. O painel mostra quantas células do recorte têm contagem importada.
+
 ## Declaração de uso de IA
 
 Nesta etapa, o ChatGPT (Codex, baseado em GPT‑6) foi usado para interpretar o enunciado, localizar as bases públicas, propor a modelagem e gerar a primeira versão do código, da página, do notebook e da documentação. Os pedidos foram feitos em linguagem natural. A validação desta versão incluiu a verificação dos arquivos públicos, a comparação de custos com NetworkX e testes de interação no Chromium. Antes da entrega, os integrantes devem registrar aqui a própria revisão e qualquer uso adicional de IA, inclusive no vídeo.

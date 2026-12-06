@@ -1,4 +1,5 @@
 import { buscarRota, criarGrafo } from "./rotas.mjs";
+import { arestasComGrade, lerContagens } from "./grade.mjs";
 
 const L = window.L;
 const el = (id) => document.getElementById(id);
@@ -17,10 +18,16 @@ const estado = {
 const exemplo = { origem: "Praça São Salvador", destino: "Entorno do Morro da Viúva", peso: 2 };
 let mapa;
 let grafo;
+let grafoCisp;
+let grafoGrade;
 let dados;
 let marcadores;
 let linhas;
 let areas;
+let grade;
+let camadaGrade;
+let contagens = new Map();
+const coresGrade = ["#f3d991", "#edb65f", "#dc8c3b", "#cf6743", "#af403d", "#8c2533", "#681625"];
 
 async function lerDados(caminho) {
   const resposta = await fetch(caminho);
@@ -68,11 +75,11 @@ function desenharMapa(geojson) {
     zoomOutTitle: "Afastar",
   }).addTo(mapa);
 
-  const camadas = { agua: 350, parque: 355, edificio: 360, ruasBorda: 365, ruas: 370, cisp: 390, rotulos: 410, rotas: 420 };
+  const camadas = { agua: 350, parque: 355, edificio: 360, ruasBorda: 365, ruas: 370, cisp: 390, grade: 395, rotulos: 410, rotas: 420 };
   for (const [nome, ordem] of Object.entries(camadas)) {
     const camada = mapa.createPane(nome);
     camada.style.zIndex = ordem;
-    camada.style.pointerEvents = "none";
+    camada.style.pointerEvents = nome === "grade" ? "auto" : "none";
   }
   desenharCamada(geojson, "agua", "agua", { stroke: false, fillColor: "#c6e3ea", fillOpacity: 1 });
   desenharCamada(geojson, "parque", "parque", { stroke: false, fillColor: "#c4dfbd", fillOpacity: 0.86 });
@@ -128,6 +135,99 @@ function carregarOpcoes() {
     for (const local of dados.locais) {
       seletor.add(new Option(local.nome, String(local.no)));
     }
+  }
+}
+
+function aplicarCamada() {
+  const camada = el("camada-mapa").value;
+  for (const [tipo, sobreposicao] of [["cisp", areas], ["grade", camadaGrade]]) {
+    if (!sobreposicao) continue;
+    if (camada === tipo) sobreposicao.addTo(mapa);
+    else sobreposicao.remove();
+  }
+  el("legenda-cisp").hidden = camada !== "cisp";
+  el("legenda-grade").hidden = camada !== "grade";
+  el("legenda-grade-vazia").hidden = contagens.size > 0;
+  el("legenda-grade-contagens").hidden = contagens.size === 0;
+}
+
+function pintarGrade() {
+  const maiorContagem = Math.max(1, ...contagens.values());
+  camadaGrade.setStyle(({ properties }) => {
+    const codigo = properties.celula;
+    if (!contagens.has(codigo)) {
+      return { color: "#526761", weight: 1, opacity: .6, dashArray: "3 4", fillOpacity: 0 };
+    }
+    const indice = Math.round(Math.sqrt(contagens.get(codigo) / maiorContagem) * (coresGrade.length - 1));
+    return { color: "#783c32", weight: .85, opacity: .55, dashArray: null, fillColor: coresGrade[indice], fillOpacity: .55 };
+  });
+}
+
+function mudarModelo() {
+  const fino = el("modelo-risco").value === "grade" && grafoGrade;
+  grafo = fino ? grafoGrade : grafoCisp;
+  el("resolucao-ativa").textContent = fino ? "Grade de 200 m" : "Por delegacia";
+  el("fonte-modelo").textContent = fino ? "ISP-RJ · CSV local de 2025" : "ISP-RJ · Registros de 2025";
+  el("camada-mapa").value = fino ? "grade" : "cisp";
+  aplicarCamada();
+  ajustarEnquadramento(atualizarRotas());
+}
+
+async function importarContagens(evento) {
+  const campo = evento.currentTarget;
+  const arquivo = campo.files[0];
+  if (!arquivo) return;
+  const mensagem = el("situacao-grade");
+  campo.disabled = true;
+  try {
+    if (arquivo.size > 5_000_000) throw new Error("O CSV agregado deve ter até 5 MB.");
+    const codigos = new Set(grade.celulas.features.map((item) => item.properties.celula));
+    const novasContagens = lerContagens(await arquivo.text(), codigos, dados.periodo);
+    const novasArestas = arestasComGrade(dados, grade, novasContagens);
+    grafoGrade = criarGrafo({ nos: dados.nos, arestas: novasArestas });
+    contagens = novasContagens;
+    pintarGrade();
+    mensagem.dataset.erro = "false";
+    mensagem.textContent =
+      `${formatador.format(contagens.size)} de ${formatador.format(codigos.size)} quadrículas com contagem. Trechos sem contagem usam o histórico por delegacia.`;
+    el("seletor-resolucao").hidden = false;
+    el("modelo-risco").value = "grade";
+    mudarModelo();
+  } catch (erro) {
+    mensagem.dataset.erro = "true";
+    mensagem.textContent = erro.message;
+    campo.value = "";
+  } finally {
+    campo.disabled = false;
+  }
+}
+
+async function carregarGrade() {
+  const mensagem = el("situacao-grade");
+  try {
+    grade = await lerDados("./data/grade-200m.json");
+    camadaGrade = L.geoJSON(grade.celulas, {
+      pane: "grade",
+      onEachFeature: (feicao, camada) => {
+        camada.bindTooltip(() => {
+          const codigo = feicao.properties.celula;
+          const total = contagens.get(codigo);
+          const rotulo = document.createElement("span");
+          rotulo.textContent = contagens.has(codigo)
+            ? `Célula ${codigo} · ${formatador.format(total)} ${total === 1 ? "registro" : "registros"}`
+            : `Célula ${codigo} · sem contagem`;
+          return rotulo;
+        }, { sticky: true, direction: "top" });
+      },
+    });
+    pintarGrade();
+    el("camada-mapa").querySelector('[value="grade"]').disabled = false;
+    el("contagens-grade").disabled = false;
+    mensagem.textContent = "Aguardando o CSV de contagens do ISP Microdados.";
+  } catch (erro) {
+    console.error(erro);
+    mensagem.dataset.erro = "true";
+    mensagem.textContent = "Falha ao carregar a grade oficial de 200 m. Recarregue para tentar novamente.";
   }
 }
 
@@ -307,17 +407,13 @@ function ativarControles() {
     estado.peso = Number(el("peso").value);
     atualizarRotas();
   });
-  el("mostrar-cisps").addEventListener("click", (evento) => {
-    const ativo = !mapa.hasLayer(areas);
-    if (ativo) areas.addTo(mapa);
-    else areas.remove();
-    evento.currentTarget.setAttribute("aria-pressed", String(ativo));
-    el("legenda-cisp").hidden = !ativo;
-  });
+  el("camada-mapa").addEventListener("change", aplicarCamada);
+  el("contagens-grade").addEventListener("change", importarContagens);
+  el("modelo-risco").addEventListener("change", mudarModelo);
   document.querySelector('a[href="#metodologia"]').addEventListener("click", () => {
     el("metodologia").open = true;
   });
-  for (const id of ["origem", "destino", "inverter", "exemplo", "peso", "modo-mapa", "mostrar-cisps"]) {
+  for (const id of ["origem", "destino", "inverter", "exemplo", "peso", "modo-mapa", "camada-mapa"]) {
     el(id).disabled = false;
   }
 }
@@ -325,7 +421,8 @@ function ativarControles() {
 try {
   const [grafoJson, geojson] = await Promise.all([lerDados("./data/grafo.json"), lerDados("./data/mapa.geojson")]);
   dados = grafoJson;
-  grafo = criarGrafo(dados);
+  grafoCisp = criarGrafo(dados);
+  grafo = grafoCisp;
   for (const area of dados.indicadores) {
     const linha = document.createElement("li");
     linha.dataset.cisp = area.cisp;
@@ -336,6 +433,7 @@ try {
   carregarOpcoes();
   restaurarExemplo();
   ativarControles();
+  await carregarGrade();
 } catch (erro) {
   console.error(erro);
   el("erro").textContent = "Falha ao carregar o mapa. Abra a página por um servidor HTTP e recarregue para tentar novamente.";

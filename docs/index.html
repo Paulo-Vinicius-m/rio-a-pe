@@ -59,6 +59,20 @@
             <input type="range" id="peso" min="0" max="5" step="0.25" value="2" disabled>
             <div class="extremos"><span>Só distância</span><span>Maior penalidade</span></div>
           </div>
+          <details class="resolucao" id="resolucao">
+            <summary>Resolução do histórico <span id="resolucao-ativa">Por delegacia</span></summary>
+            <p>Importe um CSV de roubos a transeuntes de 2025 com <code>celula</code> e <code>contagem</code>. O arquivo é processado no navegador.</p>
+            <label for="contagens-grade" class="sr-only">Arquivo CSV com contagens por quadrícula</label>
+            <input id="contagens-grade" type="file" accept=".csv,text/csv" disabled>
+            <p class="situacao-grade" id="situacao-grade" role="status">Carregando a grade oficial do ISP-RJ…</p>
+            <div class="seletor-resolucao" id="seletor-resolucao" hidden>
+              <label for="modelo-risco">Usar no cálculo</label>
+              <select id="modelo-risco">
+                <option value="cisp">Área de delegacia</option>
+                <option value="grade">Quadrículas de 200 m</option>
+              </select>
+            </div>
+          </details>
         </div>
 
         <div class="resultados" aria-labelledby="titulo-resultados">
@@ -82,17 +96,30 @@
       <section class="mapa-painel" aria-label="Mapa do recorte">
         <div id="mapa" aria-label="Mapa de Flamengo e Botafogo com opções de rota"></div>
         <div class="controle-mapa">
-          <button class="controle" id="mostrar-cisps" type="button" aria-pressed="false" disabled><span class="icone-camadas" aria-hidden="true"></span> Áreas do ISP</button>
+          <label for="camada-mapa" class="sr-only">Camada do ISP no mapa</label>
+          <select class="controle" id="camada-mapa" disabled>
+            <option value="nenhuma">Camadas do ISP</option>
+            <option value="cisp">Delegacias</option>
+            <option value="grade" disabled>Grade de 200 m</option>
+          </select>
           <label for="modo-mapa" class="sr-only">Ponto a marcar no mapa</label>
           <select class="controle" id="modo-mapa" disabled>
-            <option value="origem">Marcar origem · A</option>
-            <option value="destino">Marcar destino · B</option>
+            <option value="origem">Origem · A</option>
+            <option value="destino">Destino · B</option>
           </select>
         </div>
         <div class="aviso-mapa" id="aviso-mapa" role="status" hidden></div>
         <ul class="legenda-cisp" id="legenda-cisp" aria-label="Legenda das áreas do ISP" hidden></ul>
+        <div class="legenda-grade" id="legenda-grade" hidden>
+          <strong>Grade oficial de 200 m</strong>
+          <span id="legenda-grade-vazia">Importe contagens para colorir as células.</span>
+          <div id="legenda-grade-contagens" hidden>
+            <div class="escala-grade"><span>Menos registros</span><span>Mais registros</span></div>
+            <span class="sem-contagem">Sem contagem no CSV</span>
+          </div>
+        </div>
         <div class="fonte-mapa" id="fonte-mapa">
-          <span class="fonte-ponto" aria-hidden="true"></span> ISP-RJ · Registros de 2025
+          <span class="fonte-ponto" aria-hidden="true"></span><span id="fonte-modelo">ISP-RJ · Registros de 2025</span>
         </div>
       </section>
     </section>
@@ -120,9 +147,11 @@
       <div>
         <p>O indicador usa os registros de roubo a transeunte de 2025 por área de delegacia (CISP). Dividimos o total pela área em km² e normalizamos pela maior densidade do recorte. Os registros podem sofrer subnotificação.</p>
         <p>O custo de cada trecho soma sua extensão à exposição estimada multiplicada pelo peso escolhido. A exposição depende da distância percorrida em cada CISP e do índice daquela área. A malha e o indicador cobrem o recorte da simulação acadêmica.</p>
+        <p>Com contagens importadas, o nível de 200 m usa a densidade de registros de cada quadrícula e o comprimento do trecho dentro dela. As partes sem contagem usam a densidade média da aresta no modelo por CISP. Um zero explícito no arquivo significa zero registros na quadrícula.</p>
         <p>
           <a href="https://www.ispdados.rj.gov.br/EstSeguranca.html">Registros e dicionário do ISP-RJ</a> ·
           <a href="https://www.ispdados.rj.gov.br/Conteudo.html">Limites das CISPs</a> ·
+          <a href="https://www.ispdados.rj.gov.br/Arquivos/NotaTecnica4.pdf">Geocodificação e grade de 200 m</a> ·
           <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors, ODbL</a>
         </p>
       </div>

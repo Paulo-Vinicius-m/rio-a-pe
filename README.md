@@ -16,7 +16,7 @@ Para publicar no GitHub Pages, abra **Settings → Pages**, escolha **Deploy fro
 
 **Integrantes** — preencher com os nomes completos.
 
-**Página** — [Rio a Pé no GitHub Pages](https://paulo-vinicius-m.github.io/rio-a-pe/).
+**Página** — [Rio a Pé no GitHub Pages](https://paulovinicius.me/rio-a-pe/).
 
 **Vídeo** — inserir o link após a gravação.
 

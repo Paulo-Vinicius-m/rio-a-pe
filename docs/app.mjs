@@ -1,5 +1,5 @@
 import { buscarRota, criarGrafo } from "./rotas.mjs";
-import { arestasComGrade, lerContagens } from "./grade.mjs";
+import { arestasComGrade, lerContagens, lerContagensPublicadas } from "./grade.mjs";
 
 const L = window.L;
 const el = (id) => document.getElementById(id);
@@ -27,6 +27,7 @@ let areas;
 let grade;
 let camadaGrade;
 let contagens = new Map();
+let fonteGrade = "";
 const coresGrade = ["#f3d991", "#edb65f", "#dc8c3b", "#cf6743", "#af403d", "#8c2533", "#681625"];
 
 async function lerDados(caminho) {
@@ -167,10 +168,27 @@ function mudarModelo() {
   const fino = el("modelo-risco").value === "grade" && grafoGrade;
   grafo = fino ? grafoGrade : grafoCisp;
   el("resolucao-ativa").textContent = fino ? "Grade de 200 m" : "Por delegacia";
-  el("fonte-modelo").textContent = fino ? "ISP-RJ · CSV local de 2025" : "ISP-RJ · Registros de 2025";
+  el("fonte-modelo").textContent = fino ? fonteGrade : "ISP-RJ · Registros de 2025";
   el("camada-mapa").value = fino ? "grade" : "cisp";
   aplicarCamada();
   ajustarEnquadramento(atualizarRotas());
+}
+
+function ativarContagens(novasContagens, fonte) {
+  const novasArestas = arestasComGrade(dados, grade, novasContagens);
+  grafoGrade = criarGrafo({ nos: dados.nos, arestas: novasArestas });
+  contagens = novasContagens;
+  fonteGrade = fonte;
+  pintarGrade();
+
+  const mensagem = el("situacao-grade");
+  const total = grade.celulas.features.length;
+  mensagem.dataset.erro = "false";
+  mensagem.textContent =
+    `${formatador.format(contagens.size)} de ${formatador.format(total)} quadrículas com contagem. Trechos sem contagem usam o histórico por delegacia.`;
+  el("seletor-resolucao").hidden = false;
+  el("modelo-risco").value = "grade";
+  mudarModelo();
 }
 
 async function importarContagens(evento) {
@@ -183,16 +201,7 @@ async function importarContagens(evento) {
     if (arquivo.size > 5_000_000) throw new Error("O CSV agregado deve ter até 5 MB.");
     const codigos = new Set(grade.celulas.features.map((item) => item.properties.celula));
     const novasContagens = lerContagens(await arquivo.text(), codigos, dados.periodo);
-    const novasArestas = arestasComGrade(dados, grade, novasContagens);
-    grafoGrade = criarGrafo({ nos: dados.nos, arestas: novasArestas });
-    contagens = novasContagens;
-    pintarGrade();
-    mensagem.dataset.erro = "false";
-    mensagem.textContent =
-      `${formatador.format(contagens.size)} de ${formatador.format(codigos.size)} quadrículas com contagem. Trechos sem contagem usam o histórico por delegacia.`;
-    el("seletor-resolucao").hidden = false;
-    el("modelo-risco").value = "grade";
-    mudarModelo();
+    ativarContagens(novasContagens, `ISP-RJ · CSV local de ${dados.periodo}`);
   } catch (erro) {
     mensagem.dataset.erro = "true";
     mensagem.textContent = erro.message;
@@ -223,11 +232,25 @@ async function carregarGrade() {
     pintarGrade();
     el("camada-mapa").querySelector('[value="grade"]').disabled = false;
     el("contagens-grade").disabled = false;
-    mensagem.textContent = "Aguardando o CSV de contagens do ISP Microdados.";
   } catch (erro) {
     console.error(erro);
     mensagem.dataset.erro = "true";
     mensagem.textContent = "Falha ao carregar a grade oficial de 200 m. Recarregue para tentar novamente.";
+    return;
+  }
+
+  mensagem.textContent = "Aguardando o CSV de contagens do ISP Microdados.";
+  if (grade.historico) {
+    try {
+      const contagensPublicadas = lerContagensPublicadas(grade, dados.periodo);
+      ativarContagens(contagensPublicadas, `ISP-RJ · Contagens por quadrícula de ${dados.periodo}`);
+      el("instrucao-grade").textContent =
+        `As contagens do ISP de ${dados.periodo} já estão no mapa. Você pode testar outro CSV com as colunas celula e contagem no navegador.`;
+    } catch (erro) {
+      console.error(erro);
+      mensagem.dataset.erro = "true";
+      mensagem.textContent = "As contagens publicadas são incompatíveis com esta grade. Você pode importar um CSV.";
+    }
   }
 }
 

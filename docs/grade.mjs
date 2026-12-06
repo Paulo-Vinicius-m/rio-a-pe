@@ -41,6 +41,21 @@ export function lerContagens(texto, codigosDoMapa, periodo) {
   return contagens;
 }
 
+export function lerContagensPublicadas(grade, periodo) {
+  const historico = grade.historico;
+  if (historico.periodo !== periodo || typeof historico.contagens !== "object"
+      || historico.contagens === null || Array.isArray(historico.contagens)) {
+    throw new Error("Formato ou período incompatível com a grade.");
+  }
+  const codigos = new Set(grade.celulas.features.map(({ properties }) => properties.celula));
+  const contagens = new Map(Object.entries(historico.contagens));
+  if (!contagens.size || [...contagens].some(([codigo, valor]) =>
+    !codigos.has(codigo) || !Number.isSafeInteger(valor) || valor < 0)) {
+    throw new Error("As contagens publicadas não correspondem às células do mapa.");
+  }
+  return contagens;
+}
+
 function chaveTrecho(u, v) {
   return u < v ? `${u}/${v}` : `${v}/${u}`;
 }

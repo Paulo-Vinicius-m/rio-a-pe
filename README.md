@@ -52,11 +52,18 @@ O [notebook de análise](notebooks/analise_rotas.ipynb) lê o grafo exportado e 
 
 ## Resolução de 200 m
 
-A página exibe a grade oficial do ISP no recorte de caminhada. O arquivo `docs/data/grade-200m.json` contém apenas a geometria das quadrículas e a fração de cada trecho em cada quadrícula. Para regenerá-lo, rode `python scripts/preparar_grade.py` depois de atualizar o grafo. Use `--grade` para passar o RAR oficial ou o shapefile extraído. [Grade do ISP](https://www.ispdados.rj.gov.br/Conteudo.html) · [Nota Técnica nº 4](https://www.ispdados.rj.gov.br/Arquivos/NotaTecnica4.pdf)
+A página abre com a grade oficial do ISP no recorte de caminhada. O arquivo `docs/data/grade-200m.json` reúne as geometrias, as frações dos trechos e as contagens anuais agregadas por célula. Para regenerar as geometrias e frações, rode `python scripts/preparar_grade.py` depois de atualizar o grafo. Use `--grade` para passar o RAR oficial ou o shapefile extraído. [Grade do ISP](https://www.ispdados.rj.gov.br/Conteudo.html) · [Nota Técnica nº 4](https://www.ispdados.rj.gov.br/Arquivos/NotaTecnica4.pdf)
 
-Para usar essa escala no cálculo, obtenha a base **Casos e Vítimas**, filtre **roubo a transeunte** no município do Rio de Janeiro pela **data de registro em 2025** e some as ocorrências por código de célula. Exporte somente `celula` e `contagem` para um CSV UTF-8 separado por ponto e vírgula ou vírgula. O importador também aceita `mes` para contagens mensais e `ano` para validar o período. Na página, abra **Resolução do histórico** e selecione o arquivo. O painel oficial exige cadastro e aceite do termo de responsabilidade. [ISP Microdados](https://ispconecta.rj.gov.br/microdados/)
+A extração de **Casos e Vítimas de 06/12/2026** foi filtrada por **roubo a transeunte**, tipo de contagem **casos**, município do Rio de Janeiro, CISPs 9 e 10 e **data de registro em 2025**. Dos 1.379 casos dessas duas CISPs, 813 foram associados às 132 quadrículas com contagem na rede de caminhada, 349 foram geocodificados fora da grade exibida e 217 vieram sem código de célula. As 49 quadrículas sem contagem usam o histórico da CISP no cálculo. A publicação inclui apenas os totais anuais por célula do recorte. [ISP Microdados](https://ispconecta.rj.gov.br/microdados/)
 
-O arquivo é processado no navegador e fica na memória da página até ela ser recarregada. Com as contagens importadas, a exposição usa a densidade de registros por quadrícula, calculada sobre a área nominal de 0,04 km². Partes de arestas sem contagem usam a densidade média da aresta no modelo por CISP. Ambas as densidades são normalizadas pelo mesmo máximo na consulta por quadrículas. Um zero explícito no CSV significa zero registros na quadrícula. O painel mostra quantas células do recorte têm contagem importada.
+A exposição usa a densidade de registros por quadrícula, calculada sobre a área nominal de 0,04 km². Partes de arestas sem contagem usam a densidade média da aresta no modelo por CISP. Ambas as densidades são normalizadas pelo mesmo máximo na consulta por quadrículas. Para comparar as escalas ou testar outro conjunto de contagens no navegador, abra **Resolução do histórico**. O CSV local deve ter `celula` e `contagem`, com `mes` e `ano` opcionais. Um zero explícito nesse CSV significa zero registros na quadrícula.
+
+Para reproduzir as contagens publicadas, baixe a exportação de **Casos e Vítimas** no ISP Microdados. O painel exige cadastro e aceite do termo de responsabilidade. Passe o ZIP ao agregador Python e incorpore o CSV resultante com Node.js.
+
+```bash
+python scripts/agregar_microdados.py caminho/exportacao-isp.zip --saida /tmp/contagens.csv
+node scripts/incorporar_contagens.mjs /tmp/contagens.csv
+```
 
 ## Declaração de uso de IA
 
